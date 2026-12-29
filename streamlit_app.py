@@ -10,6 +10,7 @@ st.set_page_config(page_title="Coronavirus Forecasting Dashboard", layout="wide"
 DATA_DIR = Path(__file__).parent / "data"
 NAVY, TEAL, BLUE, CYAN, ORANGE = "#0B2C4D", "#14B8A6", "#1D7DF2", "#22D3EE", "#F2711C"
 DONUT = ["#0E9F8A", "#1D7DF2", "#F2711C", "#F5B301", "#CBD5E1"]
+COMPARE = [TEAL, BLUE, ORANGE, "#F5B301", "#7C3AED"]
 METRICS = ["Deaths", "Cases", "Deaths per Million", "Cases per Million"]
 
 CSS = """
@@ -21,6 +22,7 @@ header[data-testid="stHeader"] {background: transparent;}
 section[data-testid="stSidebar"] {background: linear-gradient(180deg, #06454A, #0B2C4D);}
 section[data-testid="stSidebar"] h2,
 section[data-testid="stSidebar"] label p {color: #FFFFFF;}
+span[data-baseweb="tag"] {background: #0E9F8A;}
 
 .title {color: #FFFFFF; font-size: 2rem; font-weight: 800; line-height: 1.2;}
 .subtitle {color: #CFFAFE; margin-bottom: .6rem;}
@@ -107,25 +109,49 @@ def style(fig, height):
     return fig
 
 
-def trend_graph(df, kind, view, color):
-    """Actual and forecast values of Deaths or Cases for one area"""
+def trend_graph(areas, group, kind, view, color):
+    """Actual and forecast values of Deaths or Cases for the chosen areas"""
     column = kind if view == "Cumulative" else f"Daily {kind}"
-    parts = {"Actual": df.loc[:LAST_DATE, column], "Forecast": df.loc[NEXT_DATE:, column]}
-    if view == "Weekly":
-        offset = "W-" + LAST_DATE.strftime("%a").upper()
-        parts = {name: part.resample(offset).sum() for name, part in parts.items()}
-
+    compare = len(areas) > 1
     fig = go.Figure()
-    for name, part in parts.items():
-        shade = color if name == "Actual" else ORANGE
-        if view == "Cumulative":
-            fig.add_scatter(
-                x=part.index, y=part, name=name, mode="lines",
-                line={"color": shade, "width": 3}, fill="tozeroy",
+
+    for i, area in enumerate(areas):
+        df = ALL_DATA.loc[(group, area)]
+        parts = {
+            "Actual": df.loc[:LAST_DATE, column],
+            "Forecast": df.loc[NEXT_DATE:, column],
+        }
+        if view == "Weekly":
+            offset = "W-" + LAST_DATE.strftime("%a").upper()
+            parts = {name: part.resample(offset).sum() for name, part in parts.items()}
+
+        for name, part in parts.items():
+            forecast = name == "Forecast"
+            # One area: forecast is orange. Several: each area keeps its own
+            # colour and the forecast is dashed (lines) or faded (bars)
+            if compare:
+                shade, legend = COMPARE[i], area
+            else:
+                shade, legend = (ORANGE if forecast else color), name
+            common = dict(
+                x=part.index, y=part, name=legend, legendgroup=legend,
+                showlegend=not (compare and forecast),
             )
-        else:
-            fig.add_bar(x=part.index, y=part, name=name, marker_color=shade)
-    return style(fig, 290)
+            if view == "Daily" or view == "Weekly":
+                fig.add_bar(marker_color=shade,
+                            marker_opacity=0.45 if compare and forecast else 1,
+                            **common)
+            else:
+                fig.add_scatter(
+                    mode="lines",
+                    line={"color": shade, "width": 3,
+                          "dash": "dot" if compare and forecast else "solid"},
+                    fill=None if compare else "tozeroy",
+                    **common,
+                )
+    fig = style(fig, 290)
+    fig.update_layout(barmode="group" if compare else "relative")
+    return fig
 
 
 def donut(summary):
@@ -198,7 +224,16 @@ with st.sidebar:
     group = "world" if choice == "World" else "usa"
     label = "Country" if group == "world" else "State"
     summary = SUMMARY.loc[group].sort_values("Deaths", ascending=False)
-    area = st.selectbox(label, summary["area"].tolist(), key=f"area-{group}")
+    plural = "countries" if group == "world" else "states"
+    areas = st.multiselect(
+        f"Compare {plural} (up to 5)",
+        summary["area"].tolist(),
+        default=summary["area"].iloc[:1].tolist(),
+        max_selections=5,
+        key=f"areas-{group}",
+    )
+    # Show the top area if the box is emptied
+    areas = areas or summary["area"].iloc[:1].tolist()
     view = st.radio("Graph view", ["Cumulative", "Daily", "Weekly"])
     metric = st.radio("Map colour", METRICS)
 
@@ -227,12 +262,13 @@ kpi_card(cards[3], f"Forecast Cases by {end:%b %d, %Y}", totals.loc[end, "Cases"
 left, right = st.columns([2.2, 1])
 with left:
     with st.container(key="card_trend"):
-        card_title(f"{area}: {view.lower()} trend")
-        df = ALL_DATA.loc[(group, area)]
+        card_title(f"{', '.join(areas)}: {view.lower()} trend")
+        if len(areas) > 1:
+            st.caption("Dotted lines or faded bars show the forecast.")
         for column, kind, color in zip(st.columns(2), ["Cases", "Deaths"], [TEAL, BLUE]):
             column.markdown(f"**{kind}**")
-            column.plotly_chart(trend_graph(df, kind, view, color), theme=None,
-                                key=f"trend-{kind}")
+            column.plotly_chart(trend_graph(areas, group, kind, view, color),
+                                theme=None, key=f"trend-{kind}")
 with right:
     with st.container(key="card_share"):
         card_title("Share of deaths")
@@ -269,5 +305,3 @@ with st.container(key="card_table"):
             ),
         },
     )
-
-
