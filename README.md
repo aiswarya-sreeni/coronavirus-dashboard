@@ -15,12 +15,16 @@ An interactive dashboard built with Python and Plotly Dash that shows COVID-19 d
 
 Python, Dash, Streamlit, Plotly, pandas, Dash Bootstrap Components
 
+## Live Demo
+
+View the interactive Streamlit dashboard here: [Coronavirus Forecasting Dashboard](https://coronavirus-dashboard-ytby24dquvgn7fai3dn8em.streamlit.app/)
+
 ## How to run
 
 ```bash
 pip install -r requirements.txt
 python dashboard.py
-```
+
 
 Then open http://127.0.0.1:8050 in your browser.
 
